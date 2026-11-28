@@ -21,9 +21,11 @@ import (
 
 // Config is the top-level structure of the solaz config file
 // (default: ~/.solaz.conf, JSON-encoded). It holds a list of named
-// broker profiles and the named proto sets they refer to.
+// broker profiles, the named proto sets they refer to, and named topic
+// sets that --topic @NAME expands to.
 type Config struct {
 	ProtoSets map[string]ProtoSet `json:"proto_sets"`
+	TopicSets map[string][]string `json:"topic_sets"`
 	Profiles  []Profile           `json:"profiles"`
 }
 
@@ -78,6 +80,8 @@ type Profile struct {
 	// through proto_set.
 	ProtoPaths []string          `json:"-"`
 	TopicTypes map[string]string `json:"-"`
+	// TopicSets is copied from Config.TopicSets by SelectProfile.
+	TopicSets map[string][]string `json:"-"`
 }
 
 // LoadVarsFile reads a simple `key=value` file used as a default source of
@@ -228,6 +232,16 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: proto set %q has no paths", path, name)
 		}
 	}
+	for name, topics := range c.TopicSets {
+		if len(topics) == 0 {
+			return nil, fmt.Errorf("%s: topic set %q has no topics", path, name)
+		}
+		for _, t := range topics {
+			if t == "" || strings.HasPrefix(t, "@") {
+				return nil, fmt.Errorf("%s: topic set %q: invalid topic %q", path, name, t)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for i, p := range c.Profiles {
 		if p.Name == "" {
@@ -262,7 +276,48 @@ func SelectProfile(c *Config, name, configPath string) (*Profile, error) {
 		p.ProtoPaths = slices.Clone(s.Paths)
 		p.TopicTypes = maps.Clone(s.TopicTypes)
 	}
+	p.TopicSets = c.TopicSets
 	return &p, nil
+}
+
+// ExpandTopics replaces each `@NAME` entry in topics by the patterns of
+// topic set NAME. Plain patterns pass through, and so does an `@NAME`
+// with no matching set (Solace topics may start with `@`); such names
+// are returned in unknown so the caller can warn about likely typos.
+// Duplicates are dropped, keeping the first occurrence.
+func ExpandTopics(topics []string, sets map[string][]string) (expanded, unknown []string) {
+	seen := map[string]bool{}
+	add := func(t string) {
+		if !seen[t] {
+			seen[t] = true
+			expanded = append(expanded, t)
+		}
+	}
+	for _, t := range topics {
+		name, ok := strings.CutPrefix(t, "@")
+		if !ok {
+			add(t)
+			continue
+		}
+		set, ok := sets[name]
+		if !ok {
+			unknown = append(unknown, name)
+			add(t)
+			continue
+		}
+		for _, st := range set {
+			add(st)
+		}
+	}
+	return expanded, unknown
+}
+
+// TopicSetNames returns the sorted topic set names for messages.
+func TopicSetNames(sets map[string][]string) string {
+	if len(sets) == 0 {
+		return "none defined"
+	}
+	return strings.Join(slices.Sorted(maps.Keys(sets)), ", ")
 }
 
 func protoSetNames(c *Config) string {

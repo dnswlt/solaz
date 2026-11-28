@@ -369,6 +369,29 @@ func TestLoadConfig(t *testing.T) {
 			wantErr: `proto set "payments" has no paths`,
 		},
 		{
+			name: "topic sets",
+			config: `{
+				"topic_sets": {"orders": ["trades/orders/>", "trades/fills/>"]},
+				"profiles": [{"name": "qa"}]
+			}`,
+		},
+		{
+			name: "empty topic set",
+			config: `{
+				"topic_sets": {"orders": []},
+				"profiles": [{"name": "qa"}]
+			}`,
+			wantErr: `topic set "orders" has no topics`,
+		},
+		{
+			name: "nested topic set",
+			config: `{
+				"topic_sets": {"a": ["x/>"], "b": ["@a"]},
+				"profiles": [{"name": "qa"}]
+			}`,
+			wantErr: `topic set "b": invalid topic "@a"`,
+		},
+		{
 			name:    "inline proto_paths is rejected",
 			config:  `{"profiles": [{"name": "qa", "proto_paths": ["/p"]}]}`,
 			wantErr: `unknown field "proto_paths"`,
@@ -455,5 +478,44 @@ func TestSelectProfile_ResolvesProtoSet(t *testing.T) {
 	}
 	if _, err := SelectProfile(c, "nope", "solaz.conf"); err == nil {
 		t.Errorf("SelectProfile(\"nope\"): expected error")
+	}
+}
+
+func TestExpandTopics(t *testing.T) {
+	sets := map[string][]string{
+		"orders": {"trades/orders/>", "trades/fills/>"},
+		"prices": {"prices/>"},
+	}
+	cases := []struct {
+		name        string
+		topics      []string
+		want        []string
+		wantUnknown []string
+	}{
+		{"plain", []string{"a/>", "b/*"}, []string{"a/>", "b/*"}, nil},
+		{"set", []string{"@orders"}, []string{"trades/orders/>", "trades/fills/>"}, nil},
+		{"mixed in order", []string{"x/>", "@prices", "y/>"}, []string{"x/>", "prices/>", "y/>"}, nil},
+		{"dedupe", []string{"trades/fills/>", "@orders", "@orders"}, []string{"trades/fills/>", "trades/orders/>"}, nil},
+		{"unknown passes through", []string{"@nope/x", "@orders"}, []string{"@nope/x", "trades/orders/>", "trades/fills/>"}, []string{"nope/x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, unknown := ExpandTopics(tc.topics, sets)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ExpandTopics(%q) = %q, want %q", tc.topics, got, tc.want)
+			}
+			if !reflect.DeepEqual(unknown, tc.wantUnknown) {
+				t.Errorf("ExpandTopics(%q) unknown = %q, want %q", tc.topics, unknown, tc.wantUnknown)
+			}
+		})
+	}
+}
+
+func TestTopicSetNames(t *testing.T) {
+	if got := TopicSetNames(nil); got != "none defined" {
+		t.Errorf("TopicSetNames(nil) = %q", got)
+	}
+	if got := TopicSetNames(map[string][]string{"b": {"x"}, "a": {"y"}}); got != "a, b" {
+		t.Errorf("TopicSetNames = %q, want %q", got, "a, b")
 	}
 }

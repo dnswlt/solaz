@@ -75,7 +75,8 @@ solaz <command> [flags]
 Flags common to all commands:
 
 - `--topic PATTERN` — subscription pattern (required, may be repeated for
-  multiple subscriptions).
+  multiple subscriptions). `@NAME` subscribes to every pattern in topic
+  set `NAME` from the config.
 - `--profile NAME` — profile from the config file (defaults to the first
   entry).
 - `--config PATH` — config file path (default `~/.solaz.conf`).
@@ -220,8 +221,8 @@ solaz print --envelope --topic 'foo/>' --count 50 \
 ## Config
 
 `solaz` reads a JSON config file (default: `~/.solaz.conf`, override with
-`--config PATH`). The file holds a list of named broker profiles and a map
-of named proto sets. Pick a profile with `--profile NAME`, or omit the flag
+`--config PATH`). The file holds a list of named broker profiles, a map
+of named proto sets, and a map of named topic sets. Pick a profile with `--profile NAME`, or omit the flag
 to use the first entry. Unknown keys are rejected.
 
 Example `~/.solaz.conf`:
@@ -236,6 +237,9 @@ Example `~/.solaz.conf`:
         "trades/fills/>":  "com.example.Fill"
       }
     }
+  },
+  "topic_sets": {
+    "orders": ["trades/orders/>", "trades/fills/>"]
   },
   "profiles": [
     {
@@ -264,7 +268,8 @@ Example `~/.solaz.conf`:
 ```
 
 One profile per broker environment, all sharing one proto set, keeps
-switching environments down to `--profile NAME`.
+switching environments down to `--profile NAME`. Topic sets are shared
+by all profiles: `--topic @orders` subscribes to both `orders` patterns.
 
 Required profile fields: `name`, `host`, `vpn`, plus the credentials for
 the chosen `auth_scheme` (see below).

@@ -178,6 +178,18 @@ func loadProfile(configPath, profileName string, vars map[string]string, validat
 	return profile, configPath
 }
 
+// expandTopics resolves --topic @NAME entries against the config's
+// topic_sets. An unknown @NAME is subscribed to literally, with a warning
+// since it is more likely a typo than a topic starting with `@`.
+func expandTopics(profile *solace.Profile, topics []string) []string {
+	out, unknown := solace.ExpandTopics(topics, profile.TopicSets)
+	for _, name := range unknown {
+		trace.Warningf("no topic set %q (available: %s); subscribing to %q as a topic",
+			name, solace.TopicSetNames(profile.TopicSets), "@"+name)
+	}
+	return out
+}
+
 // applyRunLimits resolves --count and --idle-timeout against --duration.
 // When --duration is set, the run is time-bounded: --count and
 // --idle-timeout default to 0 (no limit) unless passed explicitly, so a
@@ -234,7 +246,7 @@ func runHeaders(args []string) {
 	fs.BoolVar(&verbose, "verbose", false, "enable debug logging to stderr")
 	fs.BoolVar(&verbose, "v", false, "shorthand for --verbose")
 	fs.Var(vars, "var", "template variable KEY=VALUE; may be repeated. Expands ${KEY} placeholders in profile fields")
-	fs.Var(&topics, "topic", "topic subscription pattern (required, may be repeated)")
+	fs.Var(&topics, "topic", "topic subscription pattern, or @NAME for a topic set from the config (required, may be repeated)")
 	fs.Parse(args)
 	trace.SetVerbose(verbose)
 	applyRunLimits(fs, duration, nil, &idleTimeout)
@@ -245,7 +257,7 @@ func runHeaders(args []string) {
 	profile, _ := loadProfile(configPath, profileName, vars.m, true)
 
 	runReceive(profile, solace.ReceiveOptions{
-		Topics:      topics,
+		Topics:      expandTopics(profile, topics),
 		IdleTimeout: idleTimeout,
 		Duration:    duration,
 		Mode:        "headers",
@@ -276,7 +288,7 @@ func runPrint(args []string) {
 	fs.BoolVar(&verbose, "verbose", false, "enable debug logging to stderr")
 	fs.BoolVar(&verbose, "v", false, "shorthand for --verbose")
 	fs.Var(vars, "var", "template variable KEY=VALUE; may be repeated. Expands ${KEY} placeholders in profile fields")
-	fs.Var(&topics, "topic", "topic subscription pattern (required, may be repeated)")
+	fs.Var(&topics, "topic", "topic subscription pattern, or @NAME for a topic set from the config (required, may be repeated)")
 	fs.Var(&protoPaths, "proto-path", "additional path to search for .proto files (may be repeated)")
 	fs.Parse(args)
 	trace.SetVerbose(verbose)
@@ -311,7 +323,7 @@ func runPrint(args []string) {
 	}
 
 	runReceive(profile, solace.ReceiveOptions{
-		Topics:      topics,
+		Topics:      expandTopics(profile, topics),
 		IdleTimeout: idleTimeout,
 		Duration:    duration,
 		Registry:    registry,
@@ -344,7 +356,7 @@ func runStats(args []string) {
 	fs.BoolVar(&verbose, "verbose", false, "enable debug logging to stderr")
 	fs.BoolVar(&verbose, "v", false, "shorthand for --verbose")
 	fs.Var(vars, "var", "template variable KEY=VALUE; may be repeated. Expands ${KEY} placeholders in profile fields")
-	fs.Var(&topics, "topic", "topic subscription pattern (required, may be repeated)")
+	fs.Var(&topics, "topic", "topic subscription pattern, or @NAME for a topic set from the config (required, may be repeated)")
 	fs.Parse(args)
 	trace.SetVerbose(verbose)
 	applyRunLimits(fs, duration, &count, &idleTimeout)
@@ -358,7 +370,7 @@ func runStats(args []string) {
 	profile, _ := loadProfile(configPath, profileName, vars.m, true)
 
 	runReceive(profile, solace.ReceiveOptions{
-		Topics:      topics,
+		Topics:      expandTopics(profile, topics),
 		IdleTimeout: idleTimeout,
 		Duration:    duration,
 		Mode:        "stats",
@@ -456,7 +468,7 @@ func runLearnTypes(args []string) {
 	fs.BoolVar(&verbose, "verbose", false, "enable debug logging to stderr")
 	fs.BoolVar(&verbose, "v", false, "shorthand for --verbose")
 	fs.Var(vars, "var", "template variable KEY=VALUE; may be repeated. Expands ${KEY} placeholders in profile fields")
-	fs.Var(&topics, "topic", "topic subscription pattern (required, may be repeated)")
+	fs.Var(&topics, "topic", "topic subscription pattern, or @NAME for a topic set from the config (required, may be repeated)")
 	fs.Var(&protoPaths, "proto-path", "additional path to search for .proto files (may be repeated)")
 	fs.Parse(args)
 	trace.SetVerbose(verbose)
@@ -478,7 +490,7 @@ func runLearnTypes(args []string) {
 	}
 
 	opts := solace.ReceiveOptions{
-		Topics:      topics,
+		Topics:      expandTopics(profile, topics),
 		IdleTimeout: idleTimeout,
 		Duration:    duration,
 		Registry:    registry,
