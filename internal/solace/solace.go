@@ -43,6 +43,7 @@ type ReceiveOptions struct {
 	Envelope      bool   // print mode: emit {headers, payload, ...} JSON envelope
 	InferType     bool   // print mode: heuristically infer proto type when unknown
 	SaveTypesPath string // learn-types mode: if non-empty, merge results into this file
+	Collapse      int    // stats mode: collapse levels with more than this many distinct values; 0 disables
 }
 
 // Run connects to the messaging service, subscribes to the configured topics,
@@ -228,7 +229,7 @@ func newHandler(opts ReceiveOptions) (messageHandler, error) {
 			inferType:  opts.InferType,
 		}, nil
 	case "stats":
-		return &statsHandler{topics: make(map[string]*topicStats)}, nil
+		return &statsHandler{topics: make(map[string]*topicStats), collapse: opts.Collapse}, nil
 	case "learn-types":
 		if opts.Registry == nil {
 			return nil, fmt.Errorf("learn-types requires a proto registry")
@@ -605,14 +606,17 @@ func isProtobufContentType(ct string) bool {
 	return false
 }
 
-// topicStats stores aggregated statistics for a single topic.
+// topicStats stores aggregated statistics for a single topic, or for a
+// group of topics after collapsing.
 type topicStats struct {
 	Count     int
 	TotalSize int64
+	Topics    int // distinct topics aggregated
 }
 
 type statsHandler struct {
-	topics map[string]*topicStats
+	topics   map[string]*topicStats
+	collapse int // see ReceiveOptions.Collapse
 }
 
 func (h *statsHandler) handle(msg message.InboundMessage) error {
@@ -620,7 +624,7 @@ func (h *statsHandler) handle(msg message.InboundMessage) error {
 	payload, _ := msg.GetPayloadAsBytes()
 	s := h.topics[topic]
 	if s == nil {
-		s = &topicStats{}
+		s = &topicStats{Topics: 1}
 		h.topics[topic] = s
 	}
 	s.Count++
@@ -633,32 +637,50 @@ func (h *statsHandler) finish(elapsed time.Duration) error {
 		return nil
 	}
 
-	names := slices.Collect(maps.Keys(h.topics))
+	rows := h.topics
+	if h.collapse > 0 {
+		rows = collapseTopics(h.topics, h.collapse)
+	}
+	names := slices.Collect(maps.Keys(rows))
 	slices.SortFunc(names, func(a, b string) int {
-		sa, sb := h.topics[a], h.topics[b]
+		sa, sb := rows[a], rows[b]
 		if sa.Count != sb.Count {
 			return cmp.Compare(sb.Count, sa.Count) // descending count
 		}
 		return cmp.Compare(a, b) // ascending name
 	})
 
-	var totalCount int
-	var totalBytes int64
-	for _, s := range h.topics {
-		totalCount += s.Count
-		totalBytes += s.TotalSize
+	total := &topicStats{}
+	for _, s := range rows {
+		total.Count += s.Count
+		total.TotalSize += s.TotalSize
+		total.Topics += s.Topics
 	}
 
 	fmt.Println()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "TOPIC\tCOUNT\tBYTES\tAVG BYTES\tTHROUGHPUT")
-	for _, t := range names {
-		s := h.topics[t]
-		avg := float64(s.TotalSize) / float64(s.Count)
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", t, s.Count, formatBytes(float64(s.TotalSize)), formatBytes(avg), formatRate(s.TotalSize, elapsed))
+	// The TOPICS column (distinct topics per row) is only informative
+	// when rows can aggregate several topics.
+	topicsCol := func(s *topicStats) string {
+		if h.collapse > 0 {
+			return fmt.Sprintf("%d\t", s.Topics)
+		}
+		return ""
 	}
-	avg := float64(totalBytes) / float64(totalCount)
-	fmt.Fprintf(w, "TOTAL\t%d\t%s\t%s\t%s\n", totalCount, formatBytes(float64(totalBytes)), formatBytes(avg), formatRate(totalBytes, elapsed))
+	row := func(name string, s *topicStats) {
+		avg := float64(s.TotalSize) / float64(s.Count)
+		fmt.Fprintf(w, "%s\t%s%d\t%s\t%s\t%s\n", name, topicsCol(s), s.Count,
+			formatBytes(float64(s.TotalSize)), formatBytes(avg), formatRate(s.TotalSize, elapsed))
+	}
+	header := "TOPIC\tCOUNT\tBYTES\tAVG BYTES\tTHROUGHPUT"
+	if h.collapse > 0 {
+		header = "TOPIC\tTOPICS\tCOUNT\tBYTES\tAVG BYTES\tTHROUGHPUT"
+	}
+	fmt.Fprintln(w, header)
+	for _, t := range names {
+		row(t, rows[t])
+	}
+	row("TOTAL", total)
 	return w.Flush()
 }
 

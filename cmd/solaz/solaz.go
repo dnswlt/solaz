@@ -329,7 +329,7 @@ func runStats(args []string) {
 	var (
 		configPath, profileName string
 		idleTimeout, duration   time.Duration
-		count                   int
+		count, collapse         int
 		verbose                 bool
 		vars                    = &varsFlag{}
 		topics                  stringListFlag
@@ -340,6 +340,7 @@ func runStats(args []string) {
 	fs.DurationVar(&idleTimeout, "idle-timeout", 30*time.Second, "max time to wait for the next message; 0 waits indefinitely (implied by --duration)")
 	fs.DurationVar(&duration, "duration", 0, "total time to receive messages before stopping (0 disables)")
 	fs.IntVar(&count, "count", 100, "number of messages to aggregate; 0 means no limit (implied by --duration)")
+	fs.IntVar(&collapse, "collapse", 0, "aggregate topic levels with more than N distinct values under one parent into * (0 disables)")
 	fs.BoolVar(&verbose, "verbose", false, "enable debug logging to stderr")
 	fs.BoolVar(&verbose, "v", false, "shorthand for --verbose")
 	fs.Var(vars, "var", "template variable KEY=VALUE; may be repeated. Expands ${KEY} placeholders in profile fields")
@@ -348,6 +349,9 @@ func runStats(args []string) {
 	trace.SetVerbose(verbose)
 	applyRunLimits(fs, duration, &count, &idleTimeout)
 
+	if collapse < 0 {
+		fatalf("--collapse must be >= 0")
+	}
 	if len(topics) == 0 {
 		fatalf("--topic is required")
 	}
@@ -359,6 +363,7 @@ func runStats(args []string) {
 		Duration:    duration,
 		Mode:        "stats",
 		Count:       count,
+		Collapse:    collapse,
 	})
 }
 

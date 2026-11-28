@@ -97,6 +97,9 @@ Per-command flags:
   `--infer` — heuristically infer the protobuf message type when
   no other hint resolves one.
 - `stats`: `--count N` (default `100`) — number of messages to aggregate.
+  `--collapse N` — wherever more than `N` distinct values occur at one
+  topic level under the same parent (typically IDs), aggregate them into
+  a `*` row such as `orders/*/status`.
 - `learn-types`: `--count N` (default `1000`), `--save` — merge resolved
   mappings into the companion `.types` file rather than only printing
   them.

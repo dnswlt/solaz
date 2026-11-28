@@ -27,6 +27,8 @@ about *how* the code should be shaped, not *what* it does.
 - [internal/solace/topic_match.go](internal/solace/topic_match.go) — Solace
   topic pattern matching (`*` single-level / prefix-within-level, `>` trailing
   multi-level), and the `topic_types` specificity index.
+- [internal/solace/topic_collapse.go](internal/solace/topic_collapse.go) —
+  `stats --collapse`: groups high-fanout topic levels into `*` patterns.
 - [internal/trace/trace.go](internal/trace/trace.go) — stderr output helpers:
   `Debugf` (gated by `--verbose` / `SetVerbose`) and `Warningf` (unconditional,
   auto-prefixed with `warning:`). All non-stdout output should go through
