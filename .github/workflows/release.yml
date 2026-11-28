@@ -27,9 +27,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The Solace SDK's darwin cgo flags hardcode the unversioned
+      # opt/openssl path, which Homebrew may not create; pin openssl@3.
       - name: Install OpenSSL (macOS)
         if: matrix.goos == 'darwin'
-        run: brew install openssl
+        run: |
+          brew install openssl@3
+          echo "CGO_LDFLAGS=-L$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
 
       - name: Build
         env:

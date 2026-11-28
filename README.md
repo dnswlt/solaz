@@ -14,6 +14,13 @@ Prebuilt binaries are also on the
 [releases page](https://github.com/dnswlt/solaz/releases). On other
 platforms, build from source with `go build ./cmd/solaz`.
 
+On macOS, point the linker at Homebrew's OpenSSL explicitly:
+
+```sh
+brew install openssl@3
+CGO_LDFLAGS="-L$(brew --prefix openssl@3)/lib" go build ./cmd/solaz
+```
+
 Drop a broker profile into `~/.solaz.conf` (see [Config](#config)), then:
 
 ```sh

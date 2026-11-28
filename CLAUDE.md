@@ -44,6 +44,10 @@ go test ./...              # all tests, no external deps needed
 go vet ./...
 ```
 
+On macOS, prefix `go build` / `go test` with
+`CGO_LDFLAGS="-L$(brew --prefix openssl@3)/lib"`: the Solace SDK is cgo and
+hardcodes `/opt/homebrew/opt/openssl/lib`, which Homebrew may not create.
+
 No broker is contacted by the test suite. Anything that needs a real Solace
 connection lives behind manual invocation.
 
