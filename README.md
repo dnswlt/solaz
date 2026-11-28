@@ -114,6 +114,9 @@ Ctrl-C (or SIGTERM) ends a run the same way: `stats` still prints its
 summary, `learn-types --save` still writes, and the exit status is 0. A
 second Ctrl-C exits immediately.
 
+If messages were lost before reaching solaz (it fell behind, or the
+broker discarded them), the run ends with a `warning:` line on stderr.
+
 ### Examples
 
 ```sh

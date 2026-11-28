@@ -3,12 +3,14 @@ package solace
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"solace.dev/go/messaging/pkg/solace"
 	"solace.dev/go/messaging/pkg/solace/message"
+	"solace.dev/go/messaging/pkg/solace/metrics"
 )
 
 // fakeReceiver returns msg (if set) after delay, or err (if set);
@@ -101,5 +103,41 @@ func TestReceiveNext_CancelWhileWaiting(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*receivePollInterval {
 		t.Errorf("returned after %s, want <= %s", elapsed, 2*receivePollInterval)
+	}
+}
+
+type fakeMetrics map[metrics.Metric]uint64
+
+func (m fakeMetrics) GetValue(k metrics.Metric) uint64 { return m[k] }
+func (m fakeMetrics) Reset()                           {}
+
+func TestDiscardWarnings(t *testing.T) {
+	tests := []struct {
+		name string
+		m    fakeMetrics
+		want []string
+	}{
+		{"none", fakeMetrics{metrics.DirectMessagesReceived: 100}, nil},
+		{"backpressure", fakeMetrics{metrics.ReceivedMessagesBackpressureDiscarded: 7},
+			[]string{"dropped 7 messages: receive buffer full"}},
+		{"all", fakeMetrics{
+			metrics.ReceivedMessagesBackpressureDiscarded: 7,
+			metrics.BrokerDiscardNotificationsReceived:    2,
+			metrics.InternalDiscardNotifications:          1,
+		}, []string{
+			"dropped 7 messages: receive buffer full",
+			"broker discarded messages (flagged on 2 received messages)",
+			"client library discarded messages (flagged on 1 received messages)",
+		}},
+		// Discards at shutdown are expected and not reported.
+		{"termination only", fakeMetrics{metrics.ReceivedMessagesTerminationDiscarded: 50}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := discardWarnings(tt.m)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("discardWarnings() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

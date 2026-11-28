@@ -25,6 +25,7 @@ import (
 
 	"solace.dev/go/messaging/pkg/solace"
 	"solace.dev/go/messaging/pkg/solace/message"
+	"solace.dev/go/messaging/pkg/solace/metrics"
 	"solace.dev/go/messaging/pkg/solace/resource"
 )
 
@@ -122,9 +123,37 @@ func Run(svc solace.MessagingService, opts ReceiveOptions) error {
 		}
 	}
 	stop()
+	elapsed := time.Since(started)
+	// Snapshot discard counters before anything else: once the loop stops
+	// reading, the receive buffer fills and further arrivals are discarded,
+	// which is expected and must not be reported.
+	discards := discardWarnings(svc.Metrics())
 	trace.Debugf("done: received=%d warnings=%d", received, warnings)
 
-	return handler.finish(time.Since(started))
+	err = handler.finish(elapsed)
+	// Report after finish so the warnings follow the stats table.
+	for _, w := range discards {
+		trace.Warningf("%s", w)
+	}
+	return err
+}
+
+// discardWarnings describes messages lost before reaching the handler:
+// dropped by the SDK because its receive buffer was full (solaz fell
+// behind), or flagged by the broker / C library as preceded by discards.
+// The flags only mark that discards happened, not how many.
+func discardWarnings(m metrics.APIMetrics) []string {
+	var ws []string
+	if n := m.GetValue(metrics.ReceivedMessagesBackpressureDiscarded); n > 0 {
+		ws = append(ws, fmt.Sprintf("dropped %d messages: receive buffer full", n))
+	}
+	if n := m.GetValue(metrics.BrokerDiscardNotificationsReceived); n > 0 {
+		ws = append(ws, fmt.Sprintf("broker discarded messages (flagged on %d received messages)", n))
+	}
+	if n := m.GetValue(metrics.InternalDiscardNotifications); n > 0 {
+		ws = append(ws, fmt.Sprintf("client library discarded messages (flagged on %d received messages)", n))
+	}
+	return ws
 }
 
 // receivePollInterval bounds each blocking ReceiveMessage call so that
