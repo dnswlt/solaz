@@ -100,6 +100,7 @@ func Run(svc solace.MessagingService, opts ReceiveOptions) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	started := time.Now()
 	var received, warnings int
 	// Count 0 means no message limit.
 	for i := 0; opts.Count == 0 || i < opts.Count; i++ {
@@ -123,7 +124,7 @@ func Run(svc solace.MessagingService, opts ReceiveOptions) error {
 	stop()
 	trace.Debugf("done: received=%d warnings=%d", received, warnings)
 
-	return handler.finish()
+	return handler.finish(time.Since(started))
 }
 
 // receivePollInterval bounds each blocking ReceiveMessage call so that
@@ -177,10 +178,11 @@ func receiveNext(ctx context.Context, r messageReceiver, idleTimeout time.Durati
 }
 
 // messageHandler processes inbound messages one at a time and may emit a
-// summary once the receive loop completes.
+// summary once the receive loop completes. elapsed is the wall-clock time
+// the receive loop ran.
 type messageHandler interface {
 	handle(msg message.InboundMessage) error
-	finish() error
+	finish(elapsed time.Duration) error
 }
 
 func newHandler(opts ReceiveOptions) (messageHandler, error) {
@@ -273,7 +275,7 @@ func (h *headersHandler) handle(msg message.InboundMessage) error {
 	return nil
 }
 
-func (h *headersHandler) finish() error { return nil }
+func (h *headersHandler) finish(time.Duration) error { return nil }
 
 type payloadHandler struct {
 	registry   *ProtoRegistry
@@ -541,7 +543,7 @@ func collectPayloadHeaders(msg message.InboundMessage, payload []byte) map[strin
 	return h
 }
 
-func (h *payloadHandler) finish() error { return nil }
+func (h *payloadHandler) finish(time.Duration) error { return nil }
 
 // isJSONContentType reports whether ct names a JSON media type, including
 // the RFC 6839 `+json` structured suffix (e.g. `application/vnd.foo+json`).
@@ -597,7 +599,7 @@ func (h *statsHandler) handle(msg message.InboundMessage) error {
 	return nil
 }
 
-func (h *statsHandler) finish() error {
+func (h *statsHandler) finish(elapsed time.Duration) error {
 	if len(h.topics) == 0 {
 		return nil
 	}
@@ -620,14 +622,14 @@ func (h *statsHandler) finish() error {
 
 	fmt.Println()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "TOPIC\tCOUNT\tBYTES\tAVG BYTES")
+	fmt.Fprintln(w, "TOPIC\tCOUNT\tBYTES\tAVG BYTES\tTHROUGHPUT")
 	for _, t := range names {
 		s := h.topics[t]
 		avg := float64(s.TotalSize) / float64(s.Count)
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", t, s.Count, formatBytes(float64(s.TotalSize)), formatBytes(avg))
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", t, s.Count, formatBytes(float64(s.TotalSize)), formatBytes(avg), formatRate(s.TotalSize, elapsed))
 	}
 	avg := float64(totalBytes) / float64(totalCount)
-	fmt.Fprintf(w, "TOTAL\t%d\t%s\t%s\n", totalCount, formatBytes(float64(totalBytes)), formatBytes(avg))
+	fmt.Fprintf(w, "TOTAL\t%d\t%s\t%s\t%s\n", totalCount, formatBytes(float64(totalBytes)), formatBytes(avg), formatRate(totalBytes, elapsed))
 	return w.Flush()
 }
 
@@ -743,7 +745,7 @@ func (h *learnHandler) summary() (resolved map[string]string, unresolved, droppe
 	return resolved, unresolved, dropped
 }
 
-func (h *learnHandler) finish() error {
+func (h *learnHandler) finish(time.Duration) error {
 	resolved, unresolved, dropped := h.summary()
 
 	keys := slices.Collect(maps.Keys(resolved))
@@ -774,6 +776,25 @@ func (h *learnHandler) finish() error {
 		trace.Debugf("wrote %d entries to %s", len(resolved), h.savePath)
 	}
 	return nil
+}
+
+// formatRate formats bytes transferred over elapsed as a per-second rate,
+// scaled to B/s, KB/s, MB/s or GB/s (1024-based, like formatBytes).
+func formatRate(bytes int64, elapsed time.Duration) string {
+	if elapsed <= 0 {
+		return "-"
+	}
+	r := float64(bytes) / elapsed.Seconds()
+	const unit = 1024
+	switch {
+	case r < unit:
+		return fmt.Sprintf("%.0fB/s", r)
+	case r < unit*unit:
+		return fmt.Sprintf("%.1fKB/s", r/unit)
+	case r < unit*unit*unit:
+		return fmt.Sprintf("%.1fMB/s", r/(unit*unit))
+	}
+	return fmt.Sprintf("%.1fGB/s", r/(unit*unit*unit))
 }
 
 func formatBytes(b float64) string {

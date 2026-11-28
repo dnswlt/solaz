@@ -55,8 +55,8 @@ solaz <command> [flags]
     framing, no trailing newline — pipe into a downstream decoder of your
     choice. Use `--count 1` (the default) when consuming raw output, or
     handle framing yourself for larger batches.
-- `stats`   — aggregate per-topic count, total bytes, and average size across
-  messages.
+- `stats`   — aggregate per-topic count, total bytes, average size, and
+  throughput (bytes/s over the receive window) across messages.
 - `types`   — list all protobuf message types known to the proto registry
   (compiled from the profile's proto set). Does not connect to a broker;
   useful for discovering the right value to pass to `--proto-type`.
